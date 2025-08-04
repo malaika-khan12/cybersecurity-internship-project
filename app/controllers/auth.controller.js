@@ -3,10 +3,25 @@ const db = require("../models");
 const User = db.user;
 const Role = db.role;
 
-var jwt = require("jsonwebtoken");
-var bcrypt = require("bcryptjs");
+const jwt = require("jsonwebtoken");
+const bcrypt = require("bcryptjs");
+const validator = require("validator");
 
+// SIGNUP
 exports.signup = (req, res) => {
+  // Validate email
+  if (!validator.isEmail(req.body.email)) {
+    return res.status(400).send({ message: "Invalid email format." });
+  }
+
+  // Sanitize username (escape harmful characters)
+  req.body.username = validator.escape(req.body.username);
+
+  // Password must be at least 6 characters
+  if (!req.body.password || req.body.password.length < 6) {
+    return res.status(400).send({ message: "Password must be at least 6 characters long." });
+  }
+
   const user = new User({
     username: req.body.username,
     email: req.body.email,
@@ -20,27 +35,21 @@ exports.signup = (req, res) => {
     }
 
     if (req.body.roles) {
-      Role.find(
-        {
-          name: { $in: req.body.roles }
-        },
-        (err, roles) => {
+      Role.find({ name: { $in: req.body.roles } }, (err, roles) => {
+        if (err) {
+          res.status(500).send({ message: err });
+          return;
+        }
+
+        user.roles = roles.map(role => role._id);
+        user.save(err => {
           if (err) {
             res.status(500).send({ message: err });
             return;
           }
-
-          user.roles = roles.map(role => role._id);
-          user.save(err => {
-            if (err) {
-              res.status(500).send({ message: err });
-              return;
-            }
-
-            res.send({ message: "User was registered successfully!" });
-          });
-        }
-      );
+          res.send({ message: "User was registered successfully!" });
+        });
+      });
     } else {
       Role.findOne({ name: "user" }, (err, role) => {
         if (err) {
@@ -54,7 +63,6 @@ exports.signup = (req, res) => {
             res.status(500).send({ message: err });
             return;
           }
-
           res.send({ message: "User was registered successfully!" });
         });
       });
@@ -62,10 +70,9 @@ exports.signup = (req, res) => {
   });
 };
 
+// SIGNIN
 exports.signin = (req, res) => {
-  User.findOne({
-    username: req.body.username
-  })
+  User.findOne({ username: req.body.username })
     .populate("roles", "-__v")
     .exec((err, user) => {
       if (err) {
@@ -77,11 +84,7 @@ exports.signin = (req, res) => {
         return res.status(404).send({ message: "User Not found." });
       }
 
-      var passwordIsValid = bcrypt.compareSync(
-        req.body.password,
-        user.password
-      );
-
+      const passwordIsValid = bcrypt.compareSync(req.body.password, user.password);
       if (!passwordIsValid) {
         return res.status(401).send({
           accessToken: null,
@@ -89,19 +92,14 @@ exports.signin = (req, res) => {
         });
       }
 
-      const token = jwt.sign({ id: user.id },
-                              config.secret,
-                              {
-                                algorithm: 'HS256',
-                                allowInsecureKeySizes: true,
-                                expiresIn: 86400, // 24 hours
-                              });
+      const token = jwt.sign({ id: user.id }, config.secret, {
+        algorithm: "HS256",
+        allowInsecureKeySizes: true,
+        expiresIn: 86400 // 24 hours
+      });
 
-      var authorities = [];
+      const authorities = user.roles.map(role => "ROLE_" + role.name.toUpperCase());
 
-      for (let i = 0; i < user.roles.length; i++) {
-        authorities.push("ROLE_" + user.roles[i].name.toUpperCase());
-      }
       res.status(200).send({
         id: user._id,
         username: user.username,
